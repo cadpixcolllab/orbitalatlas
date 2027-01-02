@@ -1141,6 +1141,7 @@ Import Backup (.json)
 <button data-devtab="clock" data-active="false" class="pill-btn shrink-0 px-3.5 py-1.5 rounded-full text-xs font-medium">Clock &amp; Simulation</button>
 <button data-devtab="content" data-active="false" class="pill-btn shrink-0 px-3.5 py-1.5 rounded-full text-xs font-medium">Content Lab</button>
 <button data-devtab="style" data-active="false" class="pill-btn shrink-0 px-3.5 py-1.5 rounded-full text-xs font-medium">Style &amp; Flags</button>
+<button data-devtab="issues" data-active="false" class="pill-btn shrink-0 px-3.5 py-1.5 rounded-full text-xs font-medium">Issues <span id="dev-issues-badge" class="ml-1 font-mono-num"></span></button>
 <button data-devtab="diag" data-active="false" class="pill-btn shrink-0 px-3.5 py-1.5 rounded-full text-xs font-medium">Diagnostics &amp; Log</button>
 </div>
 
@@ -1424,6 +1425,28 @@ When hosted on your <strong>Railway</strong> server, announcements and Dev Lab l
 </div>
 </div>
 
+<!-- Sub-panel: User Issue Reports -->
+<div id="devpanel-issues" class="hidden space-y-4">
+<div class="atlas-card p-5 space-y-4">
+<div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--card-border)]">
+<div>
+<h2 class="text-base font-semibold text-[var(--foreground)]">User Issue Reports</h2>
+<p class="text-xs text-[var(--muted-foreground)]">Submitted from the "Report an Issue" button in the footer. Private to the Dev Console.</p>
+</div>
+<div class="flex flex-wrap items-center gap-2">
+<button type="button" id="dev-issues-refresh-btn" class="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs font-medium text-[var(--foreground)] hover:border-[var(--primary)]">Refresh</button>
+<button type="button" id="dev-issues-clear-btn" class="px-3 py-1.5 rounded-lg border border-[var(--error)] bg-[var(--card)] text-xs font-medium text-[var(--error)]">Clear All</button>
+</div>
+</div>
+<div class="flex items-center gap-1.5" id="dev-issues-filter-row">
+<button type="button" data-issue-filter="open" data-active="true" class="pill-btn px-3 py-1 rounded-full text-xs font-medium">Open</button>
+<button type="button" data-issue-filter="all" data-active="false" class="pill-btn px-3 py-1 rounded-full text-xs font-medium">All</button>
+<button type="button" data-issue-filter="resolved" data-active="false" class="pill-btn px-3 py-1 rounded-full text-xs font-medium">Resolved</button>
+</div>
+<div id="dev-issues-list" class="space-y-2.5"></div>
+</div>
+</div>
+
 <!-- Sub-panel 4: Diagnostics & Log -->
 <div id="devpanel-diag" class="hidden space-y-4">
 <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -1483,7 +1506,10 @@ When hosted on your <strong>Railway</strong> server, announcements and Dev Lab l
 <div>
 <strong class="text-[var(--foreground)]">Orbital Atlas</strong> · Live news &amp; launch feeds synced via Railway from Spaceflight News API &amp; Launch Library 2, with curated skywatching &amp; deep-space reference data.
 </div>
-<div>Countdowns tick live in real time · Orbital ground tracks &amp; orrery are simulated estimates.</div>
+<div class="flex flex-wrap items-center gap-3">
+<span>Countdowns tick live in real time · Orbital tracks &amp; orrery are simulated estimates.</span>
+<button id="open-issue-modal-btn" type="button" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] text-xs font-medium text-[var(--foreground)] hover:border-[var(--primary)]">Report an Issue</button>
+</div>
 </div>
 </footer>
 
@@ -1575,6 +1601,48 @@ When hosted on your <strong>Railway</strong> server, announcements and Dev Lab l
 </div>
 </div>
 
+<!-- Report an Issue Modal -->
+<div id="issue-modal-overlay" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4">
+<div id="issue-modal-backdrop" class="backdrop-fade absolute inset-0"></div>
+<div role="dialog" aria-modal="true" aria-labelledby="issue-modal-title" class="relative z-10 w-full max-w-md atlas-card p-5 space-y-4 shadow-2xl">
+<div class="flex items-center justify-between gap-2">
+<div>
+<h2 id="issue-modal-title" class="text-base font-semibold text-[var(--foreground)]">Report an Issue</h2>
+<p class="text-xs text-[var(--muted-foreground)] mt-0.5">Spotted a bug, wrong info, or have an idea? Send it straight to Mission Control.</p>
+</div>
+<button id="issue-modal-close" type="button" class="w-8 h-8 rounded-lg border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] flex items-center justify-center shrink-0" aria-label="Close issue dialog">✕</button>
+</div>
+<form id="issue-report-form" class="space-y-3">
+<div>
+<label for="ir-category" class="block text-xs font-medium text-[var(--foreground)] mb-1">Category</label>
+<select id="ir-category" class="w-full h-9 px-3 rounded-lg text-xs">
+<option value="Bug / Broken Feature">Bug / Broken Feature</option>
+<option value="Wrong Launch or News Info">Wrong Launch or News Info</option>
+<option value="UI / Mobile Layout">UI / Mobile Layout</option>
+<option value="Suggestion / Feature Idea">Suggestion / Feature Idea</option>
+<option value="Other">Other</option>
+</select>
+</div>
+<div>
+<label for="ir-title" class="block text-xs font-medium text-[var(--foreground)] mb-1">Short Summary *</label>
+<input id="ir-title" type="text" required maxlength="120" placeholder="e.g., Countdown timer looks off on mobile" class="w-full h-9 px-3 rounded-lg text-xs" />
+</div>
+<div>
+<label for="ir-details" class="block text-xs font-medium text-[var(--foreground)] mb-1">Details *</label>
+<textarea id="ir-details" rows="3" required maxlength="2000" placeholder="Describe what happened or what you'd like changed…" class="w-full px-3 py-2 rounded-lg text-xs"></textarea>
+</div>
+<div>
+<label for="ir-contact" class="block text-xs font-medium text-[var(--foreground)] mb-1">Name or Contact (optional)</label>
+<input id="ir-contact" type="text" maxlength="100" placeholder="So the dev can follow up if needed" class="w-full h-9 px-3 rounded-lg text-xs" />
+</div>
+<div class="flex justify-end gap-2 pt-2">
+<button type="button" id="issue-modal-cancel" class="px-3.5 py-2 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs font-medium text-[var(--foreground)]">Cancel</button>
+<button type="submit" id="issue-submit-btn" class="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-semibold hover:opacity-90">Submit Issue</button>
+</div>
+</form>
+</div>
+</div>
+
 <!-- Toast Container -->
 <div id="toast-container" class="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 pointer-events-none"></div>
 
@@ -1659,6 +1727,7 @@ sky: ["quadrantids-2027", "total-eclipse-2027"],
 customLaunches: [],
 customNews: [],
 customProbes: [],
+issues: [],
 announcements: mergeAnnouncements([]),
 dismissedAnnouncements: [],
 notes: {},
@@ -1678,6 +1747,7 @@ sky: Array.isArray(parsed.sky) ? parsed.sky : [],
 customLaunches: Array.isArray(parsed.customLaunches) ? parsed.customLaunches : [],
 customNews: Array.isArray(parsed.customNews) ? parsed.customNews : [],
 customProbes: Array.isArray(parsed.customProbes) ? parsed.customProbes : [],
+issues: Array.isArray(parsed.issues) ? parsed.issues : [],
 announcements: mergeAnnouncements(parsed.announcements),
 dismissedAnnouncements: Array.isArray(parsed.dismissedAnnouncements) ? parsed.dismissedAnnouncements : [],
 notes: parsed.notes && typeof parsed.notes === "object" ? parsed.notes : {},
@@ -1860,6 +1930,15 @@ showToast("Live update received");
 
 syncSocket.on("feeds:updated", (feeds) => {
 applyLiveFeeds(feeds, false);
+});
+
+syncSocket.on("issues:ping", (payload) => {
+if (devUnlocked) {
+fetchDevIssues();
+if (payload && typeof payload.openCount === "number") {
+updateDevIssuesBadge(payload.openCount);
+}
+}
 });
 
 syncSocket.on("custom:clear-all", () => {
@@ -3872,7 +3951,7 @@ showToast(`Added "${name}" to schedule & Watchlist`);
 
 // Keyboard shortcuts
 document.addEventListener("keydown", (e) => {
-if (e.key === "Escape") { closeDrawer(); closeCustomModal(); if (typeof closeAnnModal === "function") closeAnnModal(); }
+if (e.key === "Escape") { closeDrawer(); closeCustomModal(); if (typeof closeAnnModal === "function") closeAnnModal(); if (typeof closeIssueModal === "function") closeIssueModal(); }
 if (e.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) {
 e.preventDefault();
 (window.innerWidth >= 768 ? gSearch : mSearch).focus();
@@ -4361,6 +4440,7 @@ err.classList.add("hidden");
 applySettings();
 logAction("Dev Console unlocked");
 showToast("Access granted — Mission Ops Lab unlocked");
+fetchDevIssues();
 switchTab("devconsole");
 } else {
 err.textContent = "Invalid access code. Please try again.";
@@ -4377,10 +4457,11 @@ logAction(`Rejected Dev access attempt`, "warn");
 const switchDevSubtab = (id) => {
 devActiveSubtab = id;
 document.querySelectorAll("#dev-subnav button").forEach((b) => { b.dataset.active = b.dataset.devtab === id ? "true" : "false"; });
-["announcements", "clock", "content", "style", "diag"].forEach((p) => {
+["announcements", "clock", "content", "style", "issues", "diag"].forEach((p) => {
 document.getElementById(`devpanel-${p}`)?.classList.toggle("hidden", p !== id);
 });
 if (id === "announcements" && typeof renderDevAnnouncements === "function") { renderDevAnnouncements(); updateAnnPreview(); }
+if (id === "issues") { fetchDevIssues(); renderDevIssues(); }
 if (id === "diag") refreshDevDiagnostics();
 if (id === "content") renderDevCustomItems();
 };
@@ -5078,6 +5159,187 @@ docStr = docStr.replace(
 downloadBlob("orbital-atlas-published.html", docStr, "text/html;charset=utf-8");
 logAction("Exported shared HTML with baked-in announcements");
 showToast("Exported orbital-atlas-published.html!");
+});
+
+// ===================== USER ISSUE REPORTS ENGINE =====================
+let devIssuesList = Array.isArray(persisted.issues) ? [...persisted.issues] : [];
+let devIssueFilter = "open";
+
+const updateDevIssuesBadge = (overrideOpenCount) => {
+const badge = document.getElementById("dev-issues-badge");
+if (!badge) return;
+const count = typeof overrideOpenCount === "number"
+? overrideOpenCount
+: devIssuesList.filter((i) => i.status !== "resolved").length;
+badge.textContent = count > 0 ? `(${count})` : "";
+};
+
+const fetchDevIssues = async () => {
+if (!devUnlocked) return;
+if (!serverOnline) {
+devIssuesList = Array.isArray(persisted.issues) ? [...persisted.issues] : [];
+updateDevIssuesBadge();
+renderDevIssues();
+return;
+}
+try {
+const res = await fetch(`${BACKEND_URL}/api/issues`, {
+headers: { "x-dev-code": devSessionCode }
+});
+if (!res.ok) return;
+const data = await res.json();
+if (Array.isArray(data.issues)) {
+devIssuesList = data.issues;
+updateDevIssuesBadge();
+renderDevIssues();
+}
+} catch {}
+};
+
+function renderDevIssues() {
+const el = document.getElementById("dev-issues-list");
+if (!el) return;
+updateDevIssuesBadge();
+const items = devIssuesList.filter((i) => {
+if (devIssueFilter === "open") return i.status !== "resolved";
+if (devIssueFilter === "resolved") return i.status === "resolved";
+return true;
+});
+if (!items.length) {
+el.innerHTML = `<div class="text-xs text-[var(--muted-foreground)] py-4 text-center">No ${devIssueFilter === "all" ? "" : devIssueFilter + " "}issue reports yet.</div>`;
+return;
+}
+el.innerHTML = items.map((i) => {
+const resolved = i.status === "resolved";
+return `
+<div class="atlas-surface p-3.5 space-y-2">
+<div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+<div class="flex flex-wrap items-center gap-2">
+<span class="px-2 py-0.5 rounded font-semibold uppercase" style="color:${resolved ? "var(--success)" : "var(--warning)"}; background:color-mix(in srgb, ${resolved ? "var(--success)" : "var(--warning)"} 14%, transparent);">${resolved ? "Resolved" : "Open"}</span>
+<span class="font-medium text-[var(--primary)]">${esc(i.category || "Bug")}</span>
+${i.tab ? `<span class="text-[var(--muted-foreground)]">Tab: ${esc(i.tab)}</span>` : ""}
+${i.viewport ? `<span class="font-mono-num text-[var(--muted-foreground)]">${esc(i.viewport)}</span>` : ""}
+</div>
+<span class="font-mono-num text-[var(--muted-foreground)]">${esc(formatDateTime(i.createdAt))}</span>
+</div>
+<div class="text-sm font-semibold text-[var(--foreground)]">${esc(i.title)}</div>
+<p class="text-xs text-[var(--muted-foreground)] leading-relaxed whitespace-pre-line">${esc(i.details)}</p>
+<div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--card-border)]">
+<span class="text-xs text-[var(--muted-foreground)]">${i.contact ? `From: <strong class="text-[var(--foreground)]">${esc(i.contact)}</strong>` : "Anonymous report"}</span>
+<div class="flex items-center gap-1.5">
+<button type="button" data-issue-toggle="${esc(i.id)}" data-issue-next="${resolved ? "open" : "resolved"}" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] text-xs text-[var(--foreground)] hover:border-[var(--primary)]">${resolved ? "Reopen" : "Mark Resolved"}</button>
+<button type="button" data-issue-del="${esc(i.id)}" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] text-xs text-[var(--error)] hover:border-[var(--error)]">Delete</button>
+</div>
+</div>
+</div>`;
+}).join("");
+}
+
+function closeIssueModal() {
+document.getElementById("issue-modal-overlay")?.classList.add("hidden");
+}
+const openIssueModal = () => {
+document.getElementById("issue-modal-overlay")?.classList.remove("hidden");
+setTimeout(() => document.getElementById("ir-title")?.focus(), 40);
+};
+
+document.getElementById("open-issue-modal-btn")?.addEventListener("click", openIssueModal);
+document.getElementById("issue-modal-close")?.addEventListener("click", closeIssueModal);
+document.getElementById("issue-modal-cancel")?.addEventListener("click", closeIssueModal);
+document.getElementById("issue-modal-backdrop")?.addEventListener("click", closeIssueModal);
+
+document.getElementById("issue-report-form")?.addEventListener("submit", async (e) => {
+e.preventDefault();
+const btn = document.getElementById("issue-submit-btn");
+const payload = {
+category: document.getElementById("ir-category").value,
+title: document.getElementById("ir-title").value.trim(),
+details: document.getElementById("ir-details").value.trim(),
+contact: document.getElementById("ir-contact").value.trim(),
+tab: activeTab,
+viewport: `${window.innerWidth}x${window.innerHeight}`
+};
+if (!payload.title || !payload.details) return;
+if (btn) { btn.disabled = true; btn.textContent = "Sending…"; }
+let sentToServer = false;
+try {
+const res = await fetch(`${BACKEND_URL}/api/issues`, {
+method: "POST",
+headers: { "Content-Type": "application/json" },
+body: JSON.stringify(payload)
+});
+sentToServer = res.ok;
+} catch {}
+if (!sentToServer) {
+const localIssue = { id: "local-" + Date.now(), ...payload, status: "open", createdAt: new Date().toISOString() };
+persisted.issues = Array.isArray(persisted.issues) ? persisted.issues : [];
+persisted.issues.unshift(localIssue);
+devIssuesList = [...persisted.issues];
+savePersisted();
+renderDevIssues();
+}
+e.target.reset();
+closeIssueModal();
+if (btn) { btn.disabled = false; btn.textContent = "Submit Issue"; }
+showToast(sentToServer ? "Issue sent to Mission Control — thanks!" : "Saved locally (server offline)");
+logAction(`Issue report submitted: ${payload.title}`);
+});
+
+document.getElementById("dev-issues-refresh-btn")?.addEventListener("click", () => {
+fetchDevIssues();
+showToast("Refreshed issue reports");
+});
+document.getElementById("dev-issues-clear-btn")?.addEventListener("click", async () => {
+if (serverOnline) {
+const res = await syncApi("POST", "/api/issues/clear");
+if (res) devIssuesList = [];
+} else {
+persisted.issues = [];
+devIssuesList = [];
+savePersisted();
+}
+renderDevIssues();
+showToast("Cleared all issue reports");
+});
+document.querySelectorAll("#dev-issues-filter-row button").forEach((b) => {
+b.addEventListener("click", () => {
+devIssueFilter = b.dataset.issueFilter;
+document.querySelectorAll("#dev-issues-filter-row button").forEach((x) => { x.dataset.active = x === b ? "true" : "false"; });
+renderDevIssues();
+});
+});
+document.addEventListener("click", async (e) => {
+const tgl = e.target.closest("[data-issue-toggle]");
+if (tgl) {
+const id = tgl.dataset.issueToggle;
+const nextStatus = tgl.dataset.issueNext;
+if (serverOnline && !id.startsWith("local-")) {
+const data = await syncApi("PATCH", `/api/issues/${encodeURIComponent(id)}`, { status: nextStatus });
+if (data && Array.isArray(data.issues)) devIssuesList = data.issues;
+} else {
+const item = devIssuesList.find((i) => i.id === id);
+if (item) item.status = nextStatus;
+persisted.issues = [...devIssuesList];
+savePersisted();
+}
+renderDevIssues();
+showToast(nextStatus === "resolved" ? "Marked issue resolved" : "Reopened issue");
+return;
+}
+const del = e.target.closest("[data-issue-del]");
+if (del) {
+const id = del.dataset.issueDel;
+if (serverOnline && !id.startsWith("local-")) {
+const data = await syncApi("DELETE", `/api/issues/${encodeURIComponent(id)}`);
+if (data && Array.isArray(data.issues)) devIssuesList = data.issues;
+} else {
+devIssuesList = devIssuesList.filter((i) => i.id !== id);
+persisted.issues = [...devIssuesList];
+savePersisted();
+}
+renderDevIssues();
+showToast("Deleted issue report");
+}
 });
 
 // ===================== BOOT =====================

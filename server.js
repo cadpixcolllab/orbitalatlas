@@ -35,6 +35,7 @@ function createDefaultState() {
     customLaunches: [],
     customNews: [],
     customProbes: [],
+    issues: [],
   };
 }
 
@@ -48,6 +49,7 @@ function loadState() {
       customLaunches: Array.isArray(parsed.customLaunches) ? parsed.customLaunches : [],
       customNews: Array.isArray(parsed.customNews) ? parsed.customNews : [],
       customProbes: Array.isArray(parsed.customProbes) ? parsed.customProbes : [],
+      issues: Array.isArray(parsed.issues) ? parsed.issues : [],
     };
   } catch (err) {
     console.warn("Could not read state file, starting fresh:", err.message);
@@ -239,6 +241,7 @@ app.get("/health", (req, res) => {
       customProbes: state.customProbes.length,
       liveNews: liveFeeds.news.length,
       liveLaunches: liveFeeds.launches.length,
+      openIssues: state.issues.filter((i) => i.status !== "resolved").length,
     },
     lastNewsUpdate: liveFeeds.lastNewsUpdate,
     lastLaunchUpdate: liveFeeds.lastLaunchUpdate,
@@ -246,10 +249,11 @@ app.get("/health", (req, res) => {
   });
 });
 
-// Full shared state (public read so all devices sync immediately)
+// Full shared state (public read — excludes private issue reports)
 app.get("/api/state", (req, res) => {
+  const { issues, ...publicState } = state;
   res.json({
-    ...state,
+    ...publicState,
     liveFeeds,
   });
 });
@@ -358,6 +362,60 @@ app.post("/api/custom/clear", requireDevCode, (req, res) => {
   res.json({ ok: true });
 });
 
+// --- User Issue Reports (public submit, dev-only read/manage) ---
+app.post("/api/issues", (req, res) => {
+  const { category = "Bug", title, details, contact = "", tab = "", viewport = "" } = req.body || {};
+  const cleanTitle = String(title || "").trim().slice(0, 120);
+  const cleanDetails = String(details || "").trim().slice(0, 2000);
+  if (!cleanTitle || !cleanDetails) {
+    return res.status(400).json({ error: "Both title and details are required." });
+  }
+  const issue = {
+    id: `iss-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    category: String(category).trim().slice(0, 40) || "Bug",
+    title: cleanTitle,
+    details: cleanDetails,
+    contact: String(contact || "").trim().slice(0, 100),
+    tab: String(tab || "").trim().slice(0, 30),
+    viewport: String(viewport || "").trim().slice(0, 30),
+    status: "open",
+    createdAt: new Date().toISOString(),
+  };
+  state.issues.unshift(issue);
+  if (state.issues.length > 200) state.issues.pop();
+  persistState();
+  io.emit("issues:ping", { openCount: state.issues.filter((i) => i.status !== "resolved").length });
+  res.status(201).json({ ok: true, id: issue.id });
+});
+
+app.get("/api/issues", requireDevCode, (req, res) => {
+  res.json({ ok: true, issues: state.issues });
+});
+
+app.patch("/api/issues/:id", requireDevCode, (req, res) => {
+  const issue = state.issues.find((i) => i.id === req.params.id);
+  if (!issue) return res.status(404).json({ error: "Issue not found." });
+  const nextStatus = req.body && req.body.status === "resolved" ? "resolved" : "open";
+  issue.status = nextStatus;
+  persistState();
+  io.emit("issues:ping", { openCount: state.issues.filter((i) => i.status !== "resolved").length });
+  res.json({ ok: true, issue, issues: state.issues });
+});
+
+app.delete("/api/issues/:id", requireDevCode, (req, res) => {
+  state.issues = state.issues.filter((i) => i.id !== req.params.id);
+  persistState();
+  io.emit("issues:ping", { openCount: state.issues.filter((i) => i.status !== "resolved").length });
+  res.json({ ok: true, issues: state.issues });
+});
+
+app.post("/api/issues/clear", requireDevCode, (req, res) => {
+  state.issues = [];
+  persistState();
+  io.emit("issues:ping", { openCount: 0 });
+  res.json({ ok: true, issues: [] });
+});
+
 // Serve Orbital Atlas frontend from the same folder
 app.use(express.static(__dirname, { index: "index.html" }));
 app.get("*", (req, res) => {
@@ -367,8 +425,9 @@ app.get("*", (req, res) => {
 // Push current state & live feeds immediately when any device connects
 io.on("connection", (socket) => {
   console.log(`Device connected: ${socket.id} (${io.engine.clientsCount} online)`);
+  const { issues, ...publicState } = state;
   socket.emit("sync:init", {
-    ...state,
+    ...publicState,
     liveFeeds,
   });
   io.emit("clients:count", io.engine.clientsCount);
