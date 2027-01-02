@@ -370,7 +370,7 @@ app.post("/api/custom/clear", requireDevCode, (req, res) => {
 
 // --- User Issue Reports (public submit, dev-only read/manage) ---
 app.post("/api/issues", (req, res) => {
-  const { category = "Bug", title, details, contact = "", tab = "", viewport = "" } = req.body || {};
+  const { category = "Bug", title, details, tab = "", viewport = "" } = req.body || {};
   const cleanTitle = String(title || "").trim().slice(0, 120);
   const cleanDetails = String(details || "").trim().slice(0, 2000);
   if (!cleanTitle || !cleanDetails) {
@@ -381,7 +381,6 @@ app.post("/api/issues", (req, res) => {
     category: String(category).trim().slice(0, 40) || "Bug",
     title: cleanTitle,
     details: cleanDetails,
-    contact: String(contact || "").trim().slice(0, 100),
     tab: String(tab || "").trim().slice(0, 30),
     viewport: String(viewport || "").trim().slice(0, 30),
     status: "open",
