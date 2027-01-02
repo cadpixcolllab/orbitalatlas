@@ -1124,7 +1124,7 @@ Import Backup (.json)
 <div class="flex items-center gap-2 text-xs font-medium text-[var(--primary)]">
 <span>Devs only</span>
 <span class="text-[var(--muted-foreground)]">·</span>
-<span class="text-[var(--success)]">Unlocked (Code: OAC)</span>
+<span class="text-[var(--success)]">Unlocked</span>
 </div>
 <h1 class="text-2xl font-semibold tracking-tight text-[var(--foreground)] mt-0.5">Mission Ops Lab</h1>
 <p class="text-sm text-[var(--muted-foreground)] mt-0.5">Developer tools for time simulation, live data injection, CSS tuning, feature flags, and diagnostics.</p>
@@ -4388,7 +4388,7 @@ showToast("Factory reset complete");
 logAction("Factory reset performed");
 });
 
-// ===================== DEVS ONLY GATE (CODE: OAC) =====================
+// ===================== DEVS ONLY GATE (SERVER VERIFIED) =====================
 document.getElementById("devs-only-btn").addEventListener("click", () => {
 switchTab(devUnlocked ? "devconsole" : "devgate");
 });
@@ -4420,8 +4420,9 @@ e.preventDefault();
 const inp = document.getElementById("dev-code-input");
 const err = document.getElementById("dev-code-error");
 const val = inp.value.trim().toUpperCase();
-let ok = val === "OAC";
-if (serverOnline) {
+if (!val) return;
+let ok = false;
+let unreachable = false;
 try {
 const res = await fetch(`${BACKEND_URL}/api/auth/verify`, {
 method: "POST",
@@ -4430,8 +4431,7 @@ body: JSON.stringify({ code: val })
 });
 ok = res.ok;
 } catch {
-ok = val === "OAC";
-}
+unreachable = true;
 }
 if (ok) {
 devUnlocked = true;
@@ -4443,7 +4443,9 @@ showToast("Access granted — Mission Ops Lab unlocked");
 fetchDevIssues();
 switchTab("devconsole");
 } else {
-err.textContent = "Invalid access code. Please try again.";
+err.textContent = unreachable
+? "Cannot reach the server to verify your access code."
+: "Invalid access code. Please try again.";
 err.classList.remove("hidden");
 inp.classList.remove("shake-err");
 void inp.offsetWidth;
@@ -4564,7 +4566,7 @@ const id = "dev-launch-" + Date.now();
 const netIso = new Date(getNowMs() + 45000).toISOString();
 const newTestLaunch = {
 id,
-name: "OAC Static Fire Test Flight",
+name: "Dev Static Fire Test Flight",
 provider: "Dev Lab",
 rocket: "Test Vehicle Mk-1",
 site: "Virtual Pad 0",
@@ -4576,7 +4578,7 @@ status: "Go For Launch",
 payload: "Telemetry test mass simulator",
 recovery: "Simulated splashdown",
 summary: "Injected from the Devs Only Mission Ops Lab at T−45s to verify countdown rollover.",
-source: "Dev Console (OAC)",
+source: "Dev Console",
 custom: true
 };
 persisted.customLaunches.push(newTestLaunch);
@@ -4631,7 +4633,7 @@ const name = document.getElementById("dp-name").value.trim();
 const newProbeItem = {
 id,
 name,
-agency: document.getElementById("dp-agency").value.trim() || "OAC Lab",
+agency: document.getElementById("dp-agency").value.trim() || "Dev Lab",
 target: document.getElementById("dp-target").value,
 status: "Dev Active",
 orbitAU: Math.min(6.5, Math.max(0.2, Number(document.getElementById("dp-au").value) || 1.3)),

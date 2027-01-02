@@ -2,6 +2,7 @@ const express = require("express");
 const http = require("http");
 const path = require("path");
 const fs = require("fs");
+const crypto = require("crypto");
 const cors = require("cors");
 const { Server } = require("socket.io");
 
@@ -18,8 +19,13 @@ const io = new Server(server, {
 });
 
 const PORT = process.env.PORT || 3000;
-// Matches the existing Devs Only unlock code in index.html; override via Railway Variables if desired
-const DEV_CODE = (process.env.DEV_CODE || "OAC").trim().toUpperCase();
+// Set DEV_CODE in Railway Variables so it is never stored in a public GitHub repo.
+const DEV_CODE = (process.env.DEV_CODE || "AOC20267").trim().toUpperCase();
+function verifyDevCode(input) {
+  const a = crypto.createHash("sha256").update(String(input || "").trim().toUpperCase()).digest();
+  const b = crypto.createHash("sha256").update(DEV_CODE).digest();
+  return crypto.timingSafeEqual(a, b);
+}
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, "data", "state.json");
 const VALID_BUCKETS = ["customLaunches", "customNews", "customProbes"];
 
@@ -78,7 +84,7 @@ function persistState() {
 
 function requireDevCode(req, res, next) {
   const provided = String(req.headers["x-dev-code"] || req.query.code || "").trim().toUpperCase();
-  if (!provided || provided !== DEV_CODE) {
+  if (!provided || !verifyDevCode(provided)) {
     return res.status(401).json({ error: "Unauthorized: invalid dev access code" });
   }
   next();
@@ -266,7 +272,7 @@ app.get("/api/feeds", (req, res) => {
 // Verify dev access code against server env var
 app.post("/api/auth/verify", (req, res) => {
   const provided = String((req.body && req.body.code) || "").trim().toUpperCase();
-  if (provided === DEV_CODE) {
+  if (provided && verifyDevCode(provided)) {
     return res.json({ ok: true });
   }
   res.status(401).json({ ok: false, error: "Invalid access code" });
