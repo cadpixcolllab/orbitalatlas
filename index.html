@@ -322,7 +322,7 @@ Settings
 <p class="text-sm text-[var(--muted-foreground)] mt-1">Rockets, space news, live orbital tracks, deep-space probes, and 2027 skywatching events.</p>
 </div>
 <div class="flex items-center gap-2 text-xs text-[var(--muted-foreground)]">
-<span id="snapshot-badge" class="px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] font-mono-num">Snapshot: Dec 31, 2026</span>
+<span id="snapshot-badge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] font-mono-num text-[var(--foreground)]"><span class="w-1.5 h-1.5 rounded-full" style="background:var(--success)"></span><span id="snapshot-badge-text">Live</span></span>
 <button id="overview-add-launch-btn" class="px-3 py-1 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] font-medium hover:opacity-90">+ Track Launch</button>
 </div>
 </div>
@@ -1481,7 +1481,7 @@ When hosted on your <strong>Railway</strong> server, announcements and Dev Lab l
 <footer id="site-footer" class="border-t border-[var(--border)] mt-10">
 <div class="max-w-7xl mx-auto px-4 sm:px-6 py-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
 <div>
-<strong class="text-[var(--foreground)]">Orbital Atlas</strong> · Curated snapshot verified Dec 31, 2026 from NASA, SpaceX, Space.com, Spaceflight Now, Wikipedia, IMO &amp; JPL CNEOS.
+<strong class="text-[var(--foreground)]">Orbital Atlas</strong> · Live news &amp; launch feeds synced via Railway from Spaceflight News API &amp; Launch Library 2, with curated skywatching &amp; deep-space reference data.
 </div>
 <div>Countdowns tick live in real time · Orbital ground tracks &amp; orrery are simulated estimates.</div>
 </div>
@@ -1578,7 +1578,7 @@ When hosted on your <strong>Railway</strong> server, announcements and Dev Lab l
 <!-- Toast Container -->
 <div id="toast-container" class="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 pointer-events-none"></div>
 
-<script src="/socket.io/socket.io.js" onerror="window.__SOCKET_IO_MISSING__=true"></script>
+<script src="https://orbitalatlas-production.up.railway.app/socket.io/socket.io.js" onerror="window.__SOCKET_IO_MISSING__=true"></script>
 <script>
 (() => {
 "use strict";
@@ -1697,10 +1697,49 @@ let devTimeOffsetMs = 0;
 let devActiveSubtab = "announcements";
 const devLog = [];
 let liveFps = 60;
+const BACKEND_URL = "https://orbitalatlas-production.up.railway.app";
 let devSessionCode = "";
 let syncSocket = null;
 let serverOnline = false;
 let onlineDeviceCount = 0;
+let liveNews = [];
+let liveLaunches = [];
+let lastFeedCheckIso = null;
+
+const applyLiveFeeds = (feeds, announceToast = false) => {
+if (!feeds || typeof feeds !== "object") return;
+let updated = false;
+if (Array.isArray(feeds.news) && feeds.news.length) {
+const prev = liveNews.map((x) => x.id).join(",");
+liveNews = feeds.news;
+if (prev !== liveNews.map((x) => x.id).join(",")) updated = true;
+}
+if (Array.isArray(feeds.launches) && feeds.launches.length) {
+const prev = liveLaunches.map((x) => `${x.id}:${x.netIso}:${x.status}`).join(",");
+liveLaunches = feeds.launches;
+if (prev !== liveLaunches.map((x) => `${x.id}:${x.netIso}:${x.status}`).join(",")) updated = true;
+}
+if (feeds.lastCheck || feeds.lastNewsUpdate || feeds.lastLaunchUpdate) {
+lastFeedCheckIso = feeds.lastCheck || feeds.lastNewsUpdate || feeds.lastLaunchUpdate;
+const txt = document.getElementById("snapshot-badge-text");
+const badge = document.getElementById("snapshot-badge");
+if (txt) txt.textContent = "Live";
+if (badge) badge.title = `Last live check: ${new Date(lastFeedCheckIso).toLocaleTimeString()}`;
+}
+if (updated) {
+renderAllViews();
+if (announceToast) showToast("Live space feeds updated");
+}
+};
+
+const pollLiveFeeds = async () => {
+try {
+const res = await fetch(`${BACKEND_URL}/api/feeds`);
+if (!res.ok) return;
+const data = await res.json();
+applyLiveFeeds(data, false);
+} catch {}
+};
 
 const updateSyncBadge = (mode, label) => {
 const dot = document.getElementById("sync-status-dot");
@@ -1722,7 +1761,7 @@ if (!serverOnline) return null;
 try {
 const headers = { "Content-Type": "application/json" };
 if (devSessionCode) headers["x-dev-code"] = devSessionCode;
-const res = await fetch(url, {
+const res = await fetch(`${BACKEND_URL}${url}`, {
 method,
 headers,
 body: body !== undefined ? JSON.stringify(body) : undefined
@@ -1748,7 +1787,7 @@ return;
 }
 updateSyncBadge("connecting", "Syncing…");
 try {
-syncSocket = io({ reconnectionAttempts: Infinity, reconnectionDelay: 1500 });
+syncSocket = io(BACKEND_URL, { transports: ["websocket", "polling"], reconnectionAttempts: Infinity, reconnectionDelay: 1500 });
 } catch {
 serverOnline = false;
 updateSyncBadge("offline", "Local");
@@ -1778,6 +1817,7 @@ if (Array.isArray(data.announcements)) persisted.announcements = data.announceme
 if (Array.isArray(data.customLaunches)) persisted.customLaunches = data.customLaunches;
 if (Array.isArray(data.customNews)) persisted.customNews = data.customNews;
 if (Array.isArray(data.customProbes)) persisted.customProbes = data.customProbes;
+if (data.liveFeeds) applyLiveFeeds(data.liveFeeds, false);
 savePersisted();
 renderAllViews();
 if (typeof renderDevCustomItems === "function" && activeTab === "devconsole") renderDevCustomItems();
@@ -1816,6 +1856,10 @@ renderAllViews();
 if (typeof renderDevCustomItems === "function") renderDevCustomItems();
 showToast("Live update received");
 }
+});
+
+syncSocket.on("feeds:updated", (feeds) => {
+applyLiveFeeds(feeds, false);
 });
 
 syncSocket.on("custom:clear-all", () => {
@@ -2307,10 +2351,10 @@ const DOCKED_VEHICLES = [
 { name: "Shenzhou / Tianzhou", type: "Crew & Cargo", port: "Tiangong Tianhe Ports", agency: "CMSA" }
 ];
 
-const allLaunches = () => [...BASE_LAUNCHES, ...persisted.customLaunches]
+const allLaunches = () => [...(liveLaunches.length ? liveLaunches : BASE_LAUNCHES), ...persisted.customLaunches]
 .sort((a, b) => new Date(a.netIso).getTime() - new Date(b.netIso).getTime());
 
-const allNews = () => [...persisted.customNews, ...NEWS_ARTICLES];
+const allNews = () => [...persisted.customNews, ...(liveNews.length ? liveNews : NEWS_ARTICLES)];
 const allProbes = () => [...DEEP_SPACE_PROBES, ...persisted.customProbes];
 
 const fmtDist = (km) => {
@@ -2971,7 +3015,10 @@ ${a.takeaways.map((t) => `<li class="flex items-start gap-2"><span class="text-[
 </div>
 <div class="flex items-center justify-between gap-2 pt-2">
 <span class="px-2.5 py-1 rounded bg-[var(--secondary)] text-xs text-[var(--primary)] font-medium"># ${esc(a.relatedTag)}</span>
+<div class="flex flex-wrap items-center gap-2">
+${a.url ? `<a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs font-medium text-[var(--foreground)] hover:border-[var(--primary)]">Read Full Story ↗</a>` : ""}
 <button data-watch-news="${esc(a.id)}" class="px-4 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-medium flex items-center gap-1.5">${starSvg(saved)} ${saved ? "Bookmarked" : "Bookmark Story"}</button>
+</div>
 </div>
 `);
 };
@@ -4297,7 +4344,7 @@ const val = inp.value.trim().toUpperCase();
 let ok = val === "OAC";
 if (serverOnline) {
 try {
-const res = await fetch("/api/auth/verify", {
+const res = await fetch(`${BACKEND_URL}/api/auth/verify`, {
 method: "POST",
 headers: { "Content-Type": "application/json" },
 body: JSON.stringify({ code: val })
@@ -5048,6 +5095,8 @@ initRealtimeSync();
 logAction("Orbital Atlas initialized");
 window.addEventListener("resize", resizeStarfield);
 setInterval(updateLiveTick, 1000);
+pollLiveFeeds();
+setInterval(pollLiveFeeds, 60000);
 requestAnimationFrame(animate);
 })();
 </script>
