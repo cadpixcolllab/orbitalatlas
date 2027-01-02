@@ -268,6 +268,7 @@ background-color: var(--primary-foreground);
 <div class="flex items-center gap-2 shrink-0">
 <button id="header-time-override-btn" class="hidden h-7 px-2 rounded-md border border-[var(--warning)] bg-[var(--card)] text-xs font-medium text-[var(--warning)]" title="Simulated clock active — click to open Dev Console">SIM TIME</button>
 <button id="header-dev-badge" class="hidden h-7 px-2 rounded-md border border-[var(--primary)] bg-[var(--secondary)] text-xs font-medium text-[var(--primary)]" title="Open Dev Console">DEV</button>
+<span id="sync-status-pill" class="hidden sm:inline-flex items-center gap-1.5 h-7 px-2 rounded-md border border-[var(--border)] bg-[var(--card)] text-xs font-medium text-[var(--muted-foreground)]" title="Real-time server sync status"><span id="sync-status-dot" class="w-1.5 h-1.5 rounded-full bg-[var(--muted-foreground)]"></span><span id="sync-status-text">Local</span></span>
 <button id="tz-toggle-btn" class="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] flex items-center gap-2 text-xs font-mono-num" title="Toggle UTC / Local time">
 <span id="live-clock-text" class="text-[var(--foreground)]">00:00:00</span>
 <span id="live-tz-badge" class="text-[var(--muted-foreground)] font-sans font-medium">UTC</span>
@@ -1241,7 +1242,7 @@ Import Backup (.json)
 <div class="atlas-card p-4 space-y-2.5">
 <div class="text-xs font-semibold text-[var(--foreground)]">Share With Everyone</div>
 <p class="text-xs text-[var(--muted-foreground)] leading-relaxed">
-Because this site runs standalone with no backend server, announcements save to this browser's <code class="font-mono-num">localStorage</code> and show on every tab right away. To push them to <strong>other people's devices</strong>, export a published HTML copy with your announcements baked in and share/host that file.
+When hosted on your <strong>Railway</strong> server, announcements and Dev Lab launches/news/probes sync <strong>in real time to every connected device</strong> automatically. When opened offline, changes still save locally in this browser. <span id="sync-devices-note" class="block mt-1 font-mono-num text-[var(--link)]">Status: checking server…</span>
 </p>
 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
 <button type="button" id="ann-export-html-btn" class="h-9 px-3 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-medium hover:opacity-90">Export Shared HTML</button>
@@ -1577,6 +1578,7 @@ Because this site runs standalone with no backend server, announcements save to 
 <!-- Toast Container -->
 <div id="toast-container" class="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 pointer-events-none"></div>
 
+<script src="/socket.io/socket.io.js" onerror="window.__SOCKET_IO_MISSING__=true"></script>
 <script>
 (() => {
 "use strict";
@@ -1695,6 +1697,136 @@ let devTimeOffsetMs = 0;
 let devActiveSubtab = "announcements";
 const devLog = [];
 let liveFps = 60;
+let devSessionCode = "";
+let syncSocket = null;
+let serverOnline = false;
+let onlineDeviceCount = 0;
+
+const updateSyncBadge = (mode, label) => {
+const dot = document.getElementById("sync-status-dot");
+const text = document.getElementById("sync-status-text");
+const note = document.getElementById("sync-devices-note");
+if (dot) {
+dot.style.background = mode === "live" ? "var(--success)" : (mode === "connecting" ? "var(--warning)" : "var(--muted-foreground)");
+}
+if (text) text.textContent = label;
+if (note) {
+note.textContent = mode === "live"
+? `Live Sync active · ${onlineDeviceCount || 1} device${onlineDeviceCount === 1 ? "" : "s"} online`
+: (mode === "connecting" ? "Connecting to Railway sync server…" : "Local-only mode (open via your Railway URL for live sync)");
+}
+};
+
+const syncApi = async (method, url, body) => {
+if (!serverOnline) return null;
+try {
+const headers = { "Content-Type": "application/json" };
+if (devSessionCode) headers["x-dev-code"] = devSessionCode;
+const res = await fetch(url, {
+method,
+headers,
+body: body !== undefined ? JSON.stringify(body) : undefined
+});
+if (!res.ok) {
+const err = await res.json().catch(() => ({}));
+logAction(`Sync ${method} ${url} failed (${res.status}): ${err.error || "error"}`, "warn");
+if (res.status === 401) showToast("Sync rejected: invalid server DEV_CODE");
+return null;
+}
+return await res.json();
+} catch (err) {
+logAction(`Sync network error: ${err.message}`, "warn");
+return null;
+}
+};
+
+const initRealtimeSync = () => {
+if (typeof io !== "function" || window.__SOCKET_IO_MISSING__) {
+serverOnline = false;
+updateSyncBadge("offline", "Local");
+return;
+}
+updateSyncBadge("connecting", "Syncing…");
+try {
+syncSocket = io({ reconnectionAttempts: Infinity, reconnectionDelay: 1500 });
+} catch {
+serverOnline = false;
+updateSyncBadge("offline", "Local");
+return;
+}
+
+syncSocket.on("connect", () => {
+serverOnline = true;
+updateSyncBadge("live", "Live");
+logAction("Connected to Railway real-time sync server");
+});
+
+syncSocket.on("disconnect", () => {
+serverOnline = false;
+updateSyncBadge("connecting", "Reconnecting");
+logAction("Disconnected from real-time server — retrying…", "warn");
+});
+
+syncSocket.on("clients:count", (count) => {
+onlineDeviceCount = Number(count) || 1;
+if (serverOnline) updateSyncBadge("live", `Live · ${onlineDeviceCount}`);
+});
+
+syncSocket.on("sync:init", (data) => {
+if (!data || typeof data !== "object") return;
+if (Array.isArray(data.announcements)) persisted.announcements = data.announcements;
+if (Array.isArray(data.customLaunches)) persisted.customLaunches = data.customLaunches;
+if (Array.isArray(data.customNews)) persisted.customNews = data.customNews;
+if (Array.isArray(data.customProbes)) persisted.customProbes = data.customProbes;
+savePersisted();
+renderAllViews();
+if (typeof renderDevCustomItems === "function" && activeTab === "devconsole") renderDevCustomItems();
+});
+
+syncSocket.on("announcements:updated", (list) => {
+if (!Array.isArray(list)) return;
+persisted.announcements = list;
+savePersisted();
+renderAnnouncements();
+if (activeTab === "devconsole") refreshDevDiagnostics?.();
+});
+
+syncSocket.on("announcement:rebroadcast", (id) => {
+persisted.dismissedAnnouncements = persisted.dismissedAnnouncements.filter((x) => x !== id);
+annModalShownThisSession.delete(id);
+savePersisted();
+renderAnnouncements();
+const a = persisted.announcements.find((x) => x.id === id);
+if (a && (a.mode === "modal" || a.mode === "both")) openAnnModal(a, false);
+});
+
+syncSocket.on("announcement:clear-dismissed", () => {
+persisted.dismissedAnnouncements = [];
+annModalShownThisSession.clear();
+savePersisted();
+renderAnnouncements();
+});
+
+syncSocket.on("custom:updated", (payload) => {
+if (!payload || !Array.isArray(payload.items)) return;
+if (["customLaunches", "customNews", "customProbes"].includes(payload.bucket)) {
+persisted[payload.bucket] = payload.items;
+savePersisted();
+renderAllViews();
+if (typeof renderDevCustomItems === "function") renderDevCustomItems();
+showToast("Live update received");
+}
+});
+
+syncSocket.on("custom:clear-all", () => {
+persisted.customLaunches = [];
+persisted.customNews = [];
+persisted.customProbes = [];
+savePersisted();
+renderAllViews();
+if (typeof renderDevCustomItems === "function") renderDevCustomItems();
+});
+};
 
 const getNowMs = () => Date.now() + devTimeOffsetMs;
 const getNowDate = () => new Date(getNowMs());
@@ -4143,6 +4275,7 @@ document.getElementById("devgate-back-btn").addEventListener("click", () => swit
 document.getElementById("dev-back-settings-btn").addEventListener("click", () => switchTab("settings"));
 document.getElementById("dev-lock-btn").addEventListener("click", () => {
 devUnlocked = false;
+devSessionCode = "";
 applySettings();
 switchTab("settings");
 logAction("Dev Console locked");
@@ -4156,16 +4289,30 @@ inp.type = isPwd ? "text" : "password";
 e.target.textContent = isPwd ? "Hide" : "Show";
 });
 
-document.getElementById("dev-code-form").addEventListener("submit", (e) => {
+document.getElementById("dev-code-form").addEventListener("submit", async (e) => {
 e.preventDefault();
 const inp = document.getElementById("dev-code-input");
 const err = document.getElementById("dev-code-error");
 const val = inp.value.trim().toUpperCase();
-if (val === "OAC") {
+let ok = val === "OAC";
+if (serverOnline) {
+try {
+const res = await fetch("/api/auth/verify", {
+method: "POST",
+headers: { "Content-Type": "application/json" },
+body: JSON.stringify({ code: val })
+});
+ok = res.ok;
+} catch {
+ok = val === "OAC";
+}
+}
+if (ok) {
 devUnlocked = true;
+devSessionCode = val;
 err.classList.add("hidden");
 applySettings();
-logAction("Dev Console unlocked with access code OAC");
+logAction("Dev Console unlocked");
 showToast("Access granted — Mission Ops Lab unlocked");
 switchTab("devconsole");
 } else {
@@ -4226,6 +4373,7 @@ persisted[b] = persisted[b].filter((x) => x.id !== id);
 savePersisted();
 renderAllViews();
 renderDevCustomItems();
+syncApi("DELETE", `/api/custom/${encodeURIComponent(b)}/${encodeURIComponent(id)}`);
 logAction(`Deleted dev item ${id}`);
 }));
 };
@@ -4286,7 +4434,7 @@ setTimeTarget(new Date(v).getTime(), v.replace("T", " "));
 document.getElementById("dev-inject-test-launch").addEventListener("click", () => {
 const id = "dev-launch-" + Date.now();
 const netIso = new Date(getNowMs() + 45000).toISOString();
-persisted.customLaunches.push({
+const newTestLaunch = {
 id,
 name: "OAC Static Fire Test Flight",
 provider: "Dev Lab",
@@ -4302,10 +4450,12 @@ recovery: "Simulated splashdown",
 summary: "Injected from the Devs Only Mission Ops Lab at T−45s to verify countdown rollover.",
 source: "Dev Console (OAC)",
 custom: true
-});
+};
+persisted.customLaunches.push(newTestLaunch);
 savePersisted();
 renderAllViews();
 renderDevCustomItems();
+syncApi("POST", "/api/custom/customLaunches", newTestLaunch);
 logAction(`Injected test launch ${id} (T-45s)`);
 showToast("Injected T−45s test launch!");
 });
@@ -4317,6 +4467,7 @@ persisted.customProbes = [];
 savePersisted();
 renderAllViews();
 renderDevCustomItems();
+syncApi("POST", "/api/custom/clear");
 logAction("Cleared all custom dev-injected items");
 showToast("Cleared custom dev items");
 });
@@ -4324,7 +4475,7 @@ showToast("Cleared custom dev items");
 document.getElementById("dev-add-news-form").addEventListener("submit", (e) => {
 e.preventDefault();
 const id = "dev-news-" + Date.now();
-persisted.customNews.unshift({
+const newNewsItem = {
 id,
 title: document.getElementById("dn-title").value.trim(),
 category: document.getElementById("dn-cat").value,
@@ -4332,11 +4483,13 @@ date: getNowDate().toLocaleDateString("en-US", { month: "short", day: "numeric",
 readTime: "2 min read",
 source: document.getElementById("dn-source").value.trim() || "Dev Lab",
 summary: document.getElementById("dn-summary").value.trim(),
-takeaways: ["Published locally via the Devs Only Content Lab."],
+takeaways: ["Published via the Devs Only Content Lab."],
 relatedTag: "Dev Dispatch"
-});
+};
+persisted.customNews.unshift(newNewsItem);
 e.target.reset();
 savePersisted();
+syncApi("POST", "/api/custom/customNews", newNewsItem);
 renderAllViews();
 renderDevCustomItems();
 logAction(`Published custom news: ${id}`);
@@ -4347,7 +4500,7 @@ document.getElementById("dev-add-probe-form").addEventListener("submit", (e) => 
 e.preventDefault();
 const id = "dev-probe-" + Date.now();
 const name = document.getElementById("dp-name").value.trim();
-persisted.customProbes.push({
+const newProbeItem = {
 id,
 name,
 agency: document.getElementById("dp-agency").value.trim() || "OAC Lab",
@@ -4358,10 +4511,12 @@ phaseDeg: Math.floor(Math.random() * 360),
 dist: document.getElementById("dp-dist").value.trim() || "Custom orbit",
 launched: "2027",
 objective: "Custom spacecraft injected via Orbital Atlas Mission Ops Lab."
-});
+};
+persisted.customProbes.push(newProbeItem);
 selectedProbeId = id;
 e.target.reset();
 savePersisted();
+syncApi("POST", "/api/custom/customProbes", newProbeItem);
 renderAllViews();
 renderDevCustomItems();
 logAction(`Added custom probe ${name}`);
@@ -4697,6 +4852,7 @@ if (a) {
 a.active = !a.active;
 savePersisted();
 renderAnnouncements();
+syncApi("POST", "/api/announcements", a);
 logAction(`${a.active ? "Resumed" : "Paused"} announcement ${a.id}`);
 showToast(a.active ? "Announcement is now LIVE" : "Announcement paused");
 }
@@ -4735,6 +4891,7 @@ const a = persisted.announcements.find((x) => x.id === id);
 if (a) a.active = true;
 savePersisted();
 renderAnnouncements();
+syncApi("POST", `/api/announcements/rebroadcast/${encodeURIComponent(id)}`);
 if (a && (a.mode === "modal" || a.mode === "both")) openAnnModal(a, false);
 showToast("Announcement re-broadcasted");
 return;
@@ -4748,6 +4905,7 @@ persisted.dismissedAnnouncements = persisted.dismissedAnnouncements.filter((x) =
 if (editingAnnId === id) resetAnnForm();
 savePersisted();
 renderAnnouncements();
+syncApi("DELETE", `/api/announcements/${encodeURIComponent(id)}`);
 logAction(`Deleted announcement ${id}`);
 showToast("Announcement deleted");
 }
@@ -4799,10 +4957,12 @@ e.preventDefault();
 const draft = readAnnFormDraft();
 if (!draft.title || !draft.message) return;
 
+let savedAnn = null;
 if (editingAnnId) {
 const idx = persisted.announcements.findIndex((x) => x.id === editingAnnId);
 if (idx >= 0) {
-persisted.announcements[idx] = { ...persisted.announcements[idx], ...draft, id: editingAnnId };
+savedAnn = { ...persisted.announcements[idx], ...draft, id: editingAnnId };
+persisted.announcements[idx] = savedAnn;
 persisted.dismissedAnnouncements = persisted.dismissedAnnouncements.filter((x) => x !== editingAnnId);
 annModalShownThisSession.delete(editingAnnId);
 }
@@ -4810,12 +4970,14 @@ logAction(`Updated announcement ${editingAnnId}`);
 showToast("Announcement updated");
 } else {
 const id = "ann-" + Date.now();
-persisted.announcements.unshift({ id, ...draft });
+savedAnn = { id, ...draft };
+persisted.announcements.unshift(savedAnn);
 logAction(`Published announcement: ${draft.title}`);
-showToast("Announcement published across all tabs!");
+showToast(serverOnline ? "Broadcasted live to all devices!" : "Announcement published across all tabs!");
 }
 savePersisted();
 renderAnnouncements();
+if (savedAnn) syncApi("POST", "/api/announcements", savedAnn);
 resetAnnForm();
 });
 
@@ -4834,6 +4996,7 @@ annModalShownThisSession.clear();
 savePersisted();
 resetAnnForm();
 renderAnnouncements();
+syncApi("POST", "/api/announcements/clear");
 logAction("Cleared all announcements");
 showToast("Cleared all announcements");
 });
@@ -4881,6 +5044,7 @@ resizeOrrery();
 drawOrbitMap("overview-orbit-canvas", false);
 drawMoonPhase();
 updateLiveTick();
+initRealtimeSync();
 logAction("Orbital Atlas initialized");
 window.addEventListener("resize", resizeStarfield);
 setInterval(updateLiveTick, 1000);
